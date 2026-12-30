@@ -70,6 +70,8 @@ source ~/.zshrc
 - SSH defaults merged into `~/.ssh/config` (existing Host entries kept)
 - tmux plugin manager (`~/.tmux/plugins/tpm`) if `git` is available
 
+If the htop directory is inaccessible or `htoprc` is unreadable, the installer tries to repair the affected path before backing it up. It uses `sudo -n` for ownership changes, sets repaired directories to `755`, and installs `htoprc` with mode `644`. If repair or installation fails, it warns and continues. If sudo requires a password, run `sudo -v` in the same terminal and rerun the installer as your normal user.
+
 **Bash** (`MY_SHELL_TARGET=bash|auto` when login is bash, or `all`)
 
 - `~/.bashrc`
