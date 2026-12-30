@@ -119,8 +119,8 @@ backup_if_exists() {
 
     local rel="${src#"$HOME"/}"
     local dest="${BACKUP_ROOT}/${rel}"
-    mkdir -p "$(dirname "$dest")"
-    cp -a "$src" "$dest"
+    mkdir -p "$(dirname "$dest")" || return 1
+    cp -a "$src" "$dest" || return 1
     BACKED_UP=1
     ok "backed up ${src} -> ${dest}"
 }
@@ -133,18 +133,22 @@ install_file() {
     local dest="$2"
     local tmp
 
-    backup_if_exists "$dest"
-    mkdir -p "$(dirname "$dest")"
-    tmp="$(mktemp)"
-    trap 'rm -f "$tmp"' RETURN
+    # Conditional callers disable errexit throughout this function and its helpers.
+    backup_if_exists "$dest" || return 1
+    mkdir -p "$(dirname "$dest")" || return 1
+    tmp="$(mktemp)" || return 1
+    trap 'trap - RETURN; rm -f "$tmp"' RETURN
 
     if is_local && [ -f "${SCRIPT_DIR}/${name}" ]; then
-        cp -a "${SCRIPT_DIR}/${name}" "$tmp"
+        cp -a "${SCRIPT_DIR}/${name}" "$tmp" || return 1
     else
-        download "${REPO_RAW}/${name}" "$tmp"
+        download "${REPO_RAW}/${name}" "$tmp" || return 1
     fi
 
-    mv "$tmp" "$dest"
+    if [ -n "${3:-}" ]; then
+        chmod "$3" "$tmp" || return 1
+    fi
+    mv "$tmp" "$dest" || return 1
     trap - RETURN
     ok "installed ${dest}"
 }
@@ -312,13 +316,41 @@ install_neovim() {
     rm -f "${config_dir}/init.lua"
 }
 
+repair_htop_permissions() {
+    local target="$1" mode="$2"
+    [ ! -L "$target" ] || return 1
+    if [ ! -O "$target" ]; then
+        sudo -n chown -h "$(id -u):$(id -g)" "$target" || return 1
+    fi
+    chmod "$mode" "$target"
+}
+
+install_htop() {
+    local dir="$HOME/.config/htop" dest="$HOME/.config/htop/htoprc"
+    mkdir -p "$dir" || return 1
+    if [ ! -w "$dir" ] || [ ! -x "$dir" ]; then
+        warn "$dir is not writable or searchable by $(id -un). Trying to repair permissions."
+        repair_htop_permissions "$dir" 755 || return 1
+        [ -w "$dir" ] && [ -x "$dir" ] || return 1
+    fi
+    if [ -e "$dest" ]; then
+        [ -f "$dest" ] || return 1
+        if [ ! -r "$dest" ]; then
+            repair_htop_permissions "$dest" 644 || return 1
+        fi
+    fi
+    install_file htoprc "$dest" 644
+}
+
 install_shared() {
     info "Installing shared configs"
     install_file "shell/common.sh" "${HOME}/.config/my-shell/common.sh"
     install_file vimrc "${HOME}/.vimrc"
     install_neovim
     install_file tmux.conf "${HOME}/.tmux.conf"
-    install_file htoprc "${HOME}/.config/htop/htoprc"
+    if ! install_htop; then
+        warn "Skipping htop config. Check $HOME/.config/htop permissions and rerun the installer." >&2
+    fi
     install_file kube-ps1.sh "${HOME}/.local/share/kube-ps1/kube-ps1.sh"
     install_ssh_config
     install_tpm
